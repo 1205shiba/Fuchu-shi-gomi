@@ -19,7 +19,7 @@ class MessageTest(unittest.TestCase):
         )
         self.assertEqual(
             subject,
-            "容器包装プラスチック｜明日 1/11(月)｜朝8時まで｜本町A2",
+            "容器包装プラスチック｜明日 1/11(月) 朝8時まで｜本町A2",
         )
         self.assertIn("朝8時まで", text)
         self.assertIn("道路ぎわ", text)
@@ -34,6 +34,9 @@ class MessageTest(unittest.TestCase):
         self.assertNotIn("<svg", html)
         self.assertNotIn("cid:", html)
         self.assertNotIn("src=", html)
+        self.assertIn("min-width:58px", html)
+        self.assertIn("white-space:nowrap", html)
+        self.assertNotIn("すべての収集品目と出し方", html)
 
     def test_every_item_has_an_independent_text_badge(self):
         self.assertEqual(set(ITEM_BADGES), set(ITEM_DETAILS))
@@ -55,13 +58,16 @@ class MessageTest(unittest.TestCase):
         )
         subject, text, html = build_message(date(2026, 4, 7), items, "today")
 
-        self.assertTrue(subject.startswith("燃やすごみ／びん／"))
+        self.assertTrue(subject.startswith("燃やすごみ｜今日 4/7(火) 朝8時まで｜＋びん／"))
         for item in items:
             self.assertIn(item, subject)
             self.assertIn(item, text)
             self.assertIn(item, html)
-        self.assertIn("｜今日 4/7(火)｜朝8時まで｜本町A2", subject)
+        for badge in ("びん", "危険", "Li"):
+            self.assertIn(f">{badge}</div>", html)
+        self.assertTrue(subject.endswith("｜本町A2"))
         self.assertLess(html.index("<h1"), html.index("あわせて収集"))
+        self.assertIn("全品目を朝8時までに", html)
         self.assertIn("まず確認する出し方", html)
         self.assertIn("すべての収集品目と出し方", html)
 
@@ -74,6 +80,7 @@ class MessageTest(unittest.TestCase):
         self.assertIn(">収集なし</h1>", html)
         self.assertIn("このpreviewからメールは送信されません", html)
         self.assertIn("日程データ出典", html)
+        self.assertIn("は収集なしです", html)
 
     def test_delayed_tomorrow_no_collection_uses_today_label(self):
         with tempfile.TemporaryDirectory() as output, patch(
