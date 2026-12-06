@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import smtplib
@@ -18,6 +19,7 @@ from .calendar import VALID_FROM, VALID_TO, items_for
 from .message import build_message, build_no_collection_message
 
 JST = ZoneInfo("Asia/Tokyo")
+DELIVERY_KEY_VERSION = "r8-v2"
 
 
 def target_date(
@@ -37,6 +39,25 @@ def target_date(
     return today + timedelta(days=1 if notice == "tomorrow" else 0)
 
 
+def parse_recipients(raw: str | None) -> list[str]:
+    """半角・全角カンマ区切りの宛先を正規化する。アドレス本文は返すがログには出さない。"""
+    if not raw:
+        return []
+    normalized = raw.replace("，", ",").replace("、", ",")
+    return [value.strip() for value in normalized.split(",") if value.strip()]
+
+
+def recipients_fingerprint(recipients: list[str]) -> str:
+    """宛先集合の短い指紋。アドレス本文は含めない。"""
+    digest = hashlib.sha256(",".join(sorted(recipients)).encode("utf-8")).hexdigest()
+    return digest[:12]
+
+
+def make_delivery_key(service_date: date, notice: str, recipients: list[str] | None = None) -> str:
+    fingerprint = recipients_fingerprint(recipients or [])
+    return f"fuchu-a2-{service_date.isoformat()}-{notice}-{DELIVERY_KEY_VERSION}-{fingerprint}"
+
+
 def send_gmail(subject: str, text: str, html: str, delivery_key: str) -> str:
     """Gmail SMTP (STARTTLS) でHTML＋テキストのメールを送る。"""
     required = ("GMAIL_USER", "GMAIL_PASSWORD", "GMAIL_TO")
@@ -45,7 +66,7 @@ def send_gmail(subject: str, text: str, html: str, delivery_key: str) -> str:
         raise RuntimeError(f"必要な環境変数がありません: {', '.join(missing)}")
     user = os.environ["GMAIL_USER"].strip()
     password = os.environ["GMAIL_PASSWORD"].strip()
-    recipients = [value.strip() for value in os.environ["GMAIL_TO"].split(",") if value.strip()]
+    recipients = parse_recipients(os.environ.get("GMAIL_TO"))
     if not user or "\n" in user or "\r" in user or "@" not in user:
         raise RuntimeError("GMAIL_USER の形式が不正です")
     if not recipients or any("\n" in value or "\r" in value or "@" not in value for value in recipients):
@@ -127,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
             return 4
 
     subject, text, html = build_message(service_date, items, display_notice)
-    key = f"fuchu-a2-{service_date.isoformat()}-{args.notice}-r8-v1"
+    recipients = parse_recipients(os.environ.get("GMAIL_TO")) if args.send else []
+    key = make_delivery_key(service_date, args.notice, recipients)
     output = Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
     (output / "message.html").write_text(html, encoding="utf-8")
