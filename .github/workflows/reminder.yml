@@ -21,6 +21,10 @@ on:
         description: 対象日（YYYY-MM-DD、省略時はJST基準）
         type: string
         required: false
+      force_resend:
+        description: 送信済み記録を無視して再送（宛先変更後の再テスト用）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,25 +43,39 @@ jobs:
       MODE: ${{ github.event_name == 'schedule' && 'send' || inputs.mode }}
       REQUESTED_DATE: ${{ inputs.service_date }}
       IS_SCHEDULED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
+      FORCE_RESEND: ${{ github.event_name == 'workflow_dispatch' && inputs.force_resend || false }}
     steps:
       - name: コードを取得
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: 対象日をJSTで確定
         id: target
+        env:
+          GMAIL_TO: ${{ secrets.GMAIL_TO }}
         shell: bash
         run: |
           SERVICE_DATE="$(python3 -c 'import os; from waste_reminder.cli import target_date; print(target_date(os.environ["NOTICE"], os.environ.get("REQUESTED_DATE") or None, scheduled=os.environ["IS_SCHEDULED"] == "true"))')"
+          KEY="$(
+            SERVICE_DATE="$SERVICE_DATE" NOTICE="$NOTICE" GMAIL_TO="${GMAIL_TO:-}" python3 -c \
+              'import os; from datetime import date; from waste_reminder.cli import make_delivery_key, parse_recipients; print(make_delivery_key(date.fromisoformat(os.environ["SERVICE_DATE"]), os.environ["NOTICE"], parse_recipients(os.environ.get("GMAIL_TO"))))'
+          )"
           echo "service_date=$SERVICE_DATE" >> "$GITHUB_OUTPUT"
-          echo "key=fuchu-a2-$SERVICE_DATE-$NOTICE-r8-v1" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
       - name: 送信済み記録を確認
-        if: env.MODE == 'send'
+        if: env.MODE == 'send' && env.FORCE_RESEND != 'true'
         id: delivery
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: .delivery-state/${{ steps.target.outputs.key }}
           key: delivery-${{ steps.target.outputs.key }}
+
+      - name: 送信済みのためスキップ
+        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.delivery.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          echo "同じ対象日・通知種別・宛先集合は既に送信済みのためスキップしました。"
+          echo "宛先変更後の再テストは force_resend=true で Run workflow してください。"
 
       - name: プレビュー生成
         if: env.MODE != 'send'
@@ -70,7 +88,7 @@ jobs:
           python3 -m waste_reminder.cli "${ARGS[@]}"
 
       - name: メール送信
-        if: env.MODE == 'send' && steps.delivery.outputs.cache-hit != 'true'
+        if: env.MODE == 'send' && (env.FORCE_RESEND == 'true' || steps.delivery.outputs.cache-hit != 'true')
         id: send
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
@@ -90,7 +108,7 @@ jobs:
           fi
 
       - name: 送信済み記録を保存
-        if: env.MODE == 'send' && steps.delivery.outputs.cache-hit != 'true' && steps.send.outputs.sent == 'true'
+        if: env.MODE == 'send' && steps.send.outputs.sent == 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: .delivery-state/${{ steps.target.outputs.key }}
@@ -103,4 +121,3 @@ jobs:
           name: mail-preview-${{ steps.target.outputs.service_date }}
           path: preview/
           retention-days: 7
-

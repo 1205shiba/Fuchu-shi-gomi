@@ -8,7 +8,14 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from waste_reminder.calendar import ITEM_DETAILS
-from waste_reminder.cli import main, send_gmail, target_date
+from waste_reminder.cli import (
+    main,
+    make_delivery_key,
+    parse_recipients,
+    recipients_fingerprint,
+    send_gmail,
+    target_date,
+)
 from waste_reminder.message import ITEM_BADGES, build_message, build_no_collection_message
 
 
@@ -154,6 +161,29 @@ class MessageTest(unittest.TestCase):
             )
         self.assertEqual(result, 4)
         send.assert_not_called()
+
+    def test_parse_recipients_accepts_halfwidth_and_fullwidth_commas(self):
+        self.assertEqual(
+            parse_recipients("first@example.com, second@example.com"),
+            ["first@example.com", "second@example.com"],
+        )
+        self.assertEqual(
+            parse_recipients("first@example.com，second@example.com、third@example.com"),
+            ["first@example.com", "second@example.com", "third@example.com"],
+        )
+
+    def test_delivery_key_changes_when_recipients_change(self):
+        one = make_delivery_key(
+            date(2026, 12, 7), "today", ["a@example.com"]
+        )
+        two = make_delivery_key(
+            date(2026, 12, 7),
+            "today",
+            ["a@example.com", "b@example.com"],
+        )
+        self.assertNotEqual(one, two)
+        self.assertIn(recipients_fingerprint(["a@example.com", "b@example.com"]), two)
+        self.assertNotIn("@", recipients_fingerprint(["a@example.com", "b@example.com"]))
 
     def test_gmail_uses_starttls_and_multipart_alternative(self):
         environment = {
