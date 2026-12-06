@@ -15,7 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .calendar import VALID_FROM, VALID_TO, items_for
-from .message import build_message
+from .message import build_message, build_no_collection_message
 
 JST = ZoneInfo("Asia/Tokyo")
 
@@ -99,15 +99,14 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 3
+    today = datetime.now(JST).date()
+    display_notice = "today" if service_date == today else args.notice
     if not items:
         output = Path(args.output_dir)
         output.mkdir(parents=True, exist_ok=True)
-        message = f"{service_date.isoformat()}: 公式カレンダー上の収集はありません。"
-        (output / "message.txt").write_text(message + "\n", encoding="utf-8")
-        (output / "message.html").write_text(
-            f"<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\"><p>{message}</p></html>\n",
-            encoding="utf-8",
-        )
+        subject, text, html = build_no_collection_message(service_date, display_notice)
+        (output / "message.txt").write_text(f"件名: {subject}\n\n{text}", encoding="utf-8")
+        (output / "message.html").write_text(html, encoding="utf-8")
         (output / "delivery.json").write_text(
             json.dumps({"service_date": service_date.isoformat(), "status": "no_collection"}, ensure_ascii=False)
             + "\n",
@@ -127,8 +126,6 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 4
 
-    today = datetime.now(JST).date()
-    display_notice = "today" if service_date == today else args.notice
     subject, text, html = build_message(service_date, items, display_notice)
     key = f"fuchu-a2-{service_date.isoformat()}-{args.notice}-r8-v1"
     output = Path(args.output_dir)
