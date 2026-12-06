@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import smtplib
+import ssl
 import sys
-import urllib.error
-import urllib.request
 from datetime import date, datetime, timedelta
+from email.message import EmailMessage
+from email.utils import formataddr
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -35,46 +37,47 @@ def target_date(
     return today + timedelta(days=1 if notice == "tomorrow" else 0)
 
 
-def send_resend(subject: str, text: str, html: str, idempotency_key: str) -> str:
-    required = ("RESEND_API_KEY", "MAIL_FROM", "MAIL_TO")
+def send_gmail(subject: str, text: str, html: str, delivery_key: str) -> str:
+    """Gmail SMTP (STARTTLS) でHTML＋テキストのメールを送る。"""
+    required = ("GMAIL_USER", "GMAIL_PASSWORD", "GMAIL_TO")
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
         raise RuntimeError(f"必要な環境変数がありません: {', '.join(missing)}")
-    recipients = [value.strip() for value in os.environ["MAIL_TO"].split(",") if value.strip()]
-    payload = json.dumps(
-        {
-            "from": os.environ["MAIL_FROM"],
-            "to": recipients,
-            "subject": subject,
-            "text": text,
-            "html": html,
-        },
-        ensure_ascii=False,
-    ).encode()
-    request = urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=payload,
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {os.environ['RESEND_API_KEY']}",
-            "Content-Type": "application/json",
-            "Idempotency-Key": idempotency_key,
-            "User-Agent": "fuchu-a2-waste-reminder/1.0",
-        },
-    )
+    user = os.environ["GMAIL_USER"].strip()
+    password = os.environ["GMAIL_PASSWORD"].strip()
+    recipients = [value.strip() for value in os.environ["GMAIL_TO"].split(",") if value.strip()]
+    if not user or "\n" in user or "\r" in user or "@" not in user:
+        raise RuntimeError("GMAIL_USER の形式が不正です")
+    if not recipients or any("\n" in value or "\r" in value or "@" not in value for value in recipients):
+        raise RuntimeError("GMAIL_TO の形式が不正です")
+
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = formataddr(("府中ごみ通知", user))
+    message["To"] = ", ".join(recipients)
+    message["Message-ID"] = f"<{delivery_key}@fuchu-a2-waste-reminder.local>"
+    message["X-Delivery-Key"] = delivery_key
+    message.set_content(text)
+    message.add_alternative(html, subtype="html")
+
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            result = json.load(response)
-    except urllib.error.HTTPError as error:
-        raise RuntimeError(f"メールAPIエラー ({error.code})") from error
-    return str(result["id"])
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
+            server.ehlo()
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+            server.login(user, password)
+            server.send_message(message, from_addr=user, to_addrs=recipients)
+    except (OSError, smtplib.SMTPException):
+        # SMTP例外には宛先などが含まれる場合があるため、Secretsをログへ連鎖表示しない。
+        raise RuntimeError("Gmail SMTP送信に失敗しました") from None
+    return delivery_key
 
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="府中市本町（A2地区）ごみ通知")
     result.add_argument("--notice", choices=("today", "tomorrow"), required=True)
     result.add_argument("--service-date", help="対象日 (YYYY-MM-DD)。省略時はJST基準")
-    result.add_argument("--send", action="store_true", help="Resend APIで実送信")
+    result.add_argument("--send", action="store_true", help="Gmail SMTPで実送信")
     result.add_argument("--scheduled", action="store_true", help="cronの予定時刻から対象日を復元")
     result.add_argument("--output-dir", default="preview", help="プレビュー出力先")
     return result
@@ -137,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "service_date": service_date.isoformat(),
                 "notice": args.notice,
-                "idempotency_key": key,
+                "delivery_key": key,
                 "status": "preview",
             },
             ensure_ascii=False,
@@ -152,13 +155,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"プレビュー: {output / 'message.html'}")
         return 0
 
-    message_id = send_resend(subject, text, html, key)
+    message_id = send_gmail(subject, text, html, key)
     (output / "delivery.json").write_text(
         json.dumps(
             {
                 "service_date": service_date.isoformat(),
                 "notice": args.notice,
-                "idempotency_key": key,
+                "delivery_key": key,
                 "status": "sent",
                 "message_id": message_id,
             },

@@ -1,10 +1,11 @@
 import os
+import smtplib
 import unittest
 from datetime import date, datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from waste_reminder.cli import main, target_date
+from waste_reminder.cli import main, send_gmail, target_date
 from waste_reminder.message import build_message
 
 
@@ -48,7 +49,7 @@ class MessageTest(unittest.TestCase):
 
     def test_dry_run_never_requires_or_uses_secrets(self):
         with patch.dict(os.environ, {}, clear=True), patch(
-            "waste_reminder.cli.send_resend"
+            "waste_reminder.cli.send_gmail"
         ) as send:
             result = main(
                 [
@@ -64,12 +65,59 @@ class MessageTest(unittest.TestCase):
         send.assert_not_called()
 
     def test_send_refuses_stale_or_future_service_date(self):
-        with patch("waste_reminder.cli.send_resend") as send:
+        with patch("waste_reminder.cli.send_gmail") as send:
             result = main(
                 ["--notice", "today", "--service-date", "2026-04-06", "--send"]
             )
         self.assertEqual(result, 4)
         send.assert_not_called()
+
+    def test_gmail_uses_starttls_and_multipart_alternative(self):
+        environment = {
+            "GMAIL_USER": "sender@gmail.com",
+            "GMAIL_PASSWORD": "app-password",
+            "GMAIL_TO": "first@example.com, second@example.com",
+        }
+        with patch.dict(os.environ, environment, clear=True), patch(
+            "waste_reminder.cli.smtplib.SMTP"
+        ) as smtp:
+            server = smtp.return_value.__enter__.return_value
+            result = send_gmail("件名", "テキスト本文", "<p>HTML本文</p>", "delivery-key")
+
+        self.assertEqual(result, "delivery-key")
+        smtp.assert_called_once_with("smtp.gmail.com", 587, timeout=30)
+        server.starttls.assert_called_once()
+        server.login.assert_called_once_with("sender@gmail.com", "app-password")
+        message = server.send_message.call_args.args[0]
+        self.assertTrue(message.is_multipart())
+        self.assertEqual(
+            {part.get_content_type() for part in message.iter_parts()},
+            {"text/plain", "text/html"},
+        )
+        server.send_message.assert_called_once_with(
+            message,
+            from_addr="sender@gmail.com",
+            to_addrs=["first@example.com", "second@example.com"],
+        )
+
+    def test_smtp_failure_does_not_expose_secret_values(self):
+        environment = {
+            "GMAIL_USER": "sender@gmail.com",
+            "GMAIL_PASSWORD": "do-not-log-this",
+            "GMAIL_TO": "private@example.com",
+        }
+        with patch.dict(os.environ, environment, clear=True), patch(
+            "waste_reminder.cli.smtplib.SMTP"
+        ) as smtp:
+            server = smtp.return_value.__enter__.return_value
+            server.login.side_effect = smtplib.SMTPAuthenticationError(
+                535, b"do-not-log-this private@example.com"
+            )
+            with self.assertRaises(RuntimeError) as caught:
+                send_gmail("件名", "本文", "<p>本文</p>", "delivery-key")
+
+        self.assertEqual(str(caught.exception), "Gmail SMTP送信に失敗しました")
+        self.assertIsNone(caught.exception.__cause__)
 
 
 if __name__ == "__main__":

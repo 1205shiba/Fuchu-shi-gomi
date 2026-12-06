@@ -73,9 +73,9 @@ jobs:
         if: env.MODE == 'send' && steps.delivery.outputs.cache-hit != 'true'
         id: send
         env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          MAIL_FROM: ${{ secrets.MAIL_FROM }}
-          MAIL_TO: ${{ secrets.MAIL_TO }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_PASSWORD: ${{ secrets.GMAIL_PASSWORD }}
+          GMAIL_TO: ${{ secrets.GMAIL_TO }}
         shell: bash
         run: |
           ARGS=(--notice "$NOTICE" --service-date "${{ steps.target.outputs.service_date }}" --output-dir preview --send)

@@ -17,11 +17,11 @@
 
 ## 構成と安全対策
 
-追加サーバー不要の GitHub Actions と、無料枠のある [Resend](https://resend.com/) を使用します。Pythonは標準ライブラリのみで動作します。
+追加サーバー不要の GitHub Actions と Gmail SMTP（`smtp.gmail.com:587`、STARTTLS）を使用します。Pythonは標準ライブラリのみで動作します。
 
 - cronはUTCで指定し、対象日は必ず `Asia/Tokyo` で計算
-- GitHub Actionsの`concurrency`で同時実行を直列化
-- Actions Cacheの送信済み記録とResendの`Idempotency-Key`を併用して二重送信を防止
+- GitHub Actionsの`concurrency`とActions Cacheの送信済み記録で二重送信を防止
+- メールには対象日・通知種別ごとの決定的な`Message-ID`と配送キーを付与
 - Actionsの権限は`contents: read`だけ
 - 外部ActionはタグでなくコミットSHAに固定
 - 認証情報・宛先はリポジトリに置かずGitHub Secretsで管理
@@ -30,11 +30,11 @@
 
 ## 初期設定
 
-### 1. Resendを準備
+### 1. Googleアプリパスワードを準備
 
-1. Resendでアカウントを作成します。
-2. 送信元ドメインを登録し、表示されるDNSレコードを設定します。
-3. API Keyを作成します（送信に必要な最小範囲を推奨）。
+1. 送信元にするGoogleアカウントで2段階認証を有効にします。
+2. Googleアカウントの「アプリ パスワード」を開き、メール送信用のアプリパスワードを発行します。
+3. 通常のGoogleログインパスワードは使用しません。
 
 ### 2. GitHub Secretsを登録
 
@@ -42,11 +42,11 @@
 
 | Secret | 内容 | 例 |
 |---|---|---|
-| `RESEND_API_KEY` | Resend API Key | `re_...` |
-| `MAIL_FROM` | Resendで検証済みの送信元 | `府中ごみ通知 <notice@example.jp>` |
-| `MAIL_TO` | 通知先。複数はカンマ区切り | `user@example.com` |
+| `GMAIL_USER` | 送信元のGmailアドレス | `sender@gmail.com` |
+| `GMAIL_PASSWORD` | Googleアプリパスワード | 16文字のアプリパスワード |
+| `GMAIL_TO` | 通知先。複数はカンマ区切り | `user@example.com` |
 
-Secretsはログに出力しません。`MAIL_TO`に住所・番地は不要です。
+Secretsはログに出力しません。`GMAIL_PASSWORD`には通常のGoogleパスワードを登録しないでください。`GMAIL_TO`に住所・番地は不要です。
 
 ### 3. Actionsを有効化してプレビュー
 
@@ -68,7 +68,7 @@ PYTHONPATH=src python3 -m waste_reminder.cli \
   --output-dir preview
 ```
 
-`--service-date`を省略するとJSTの今日／明日を使います。実送信は環境変数を設定した上で`--send`を加えますが、通常はSecretsが保護されるGitHub Actionsから実行してください。
+`--service-date`を省略するとJSTの今日／明日を使います。preview/dry-runではGmail Secretsを読みません。実送信は環境変数を設定した上で`--send`を加えますが、通常はSecretsが保護されるGitHub Actionsから実行してください。
 
 ## テスト
 
@@ -94,5 +94,5 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 - `.github/workflows/reminder.yml`：定時・手動実行、二重送信防止
 - `src/waste_reminder/calendar.py`：検証済み公式日付データ
 - `src/waste_reminder/message.py`：HTML／テキストメール
-- `src/waste_reminder/cli.py`：dry-run、プレビュー、Resend送信
+- `src/waste_reminder/cli.py`：dry-run、プレビュー、Gmail SMTP送信
 - `tests/`：自動テスト
