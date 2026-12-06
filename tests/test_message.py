@@ -1,12 +1,15 @@
 import os
 import smtplib
+import tempfile
 import unittest
 from datetime import date, datetime
+from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from waste_reminder.calendar import ITEM_DETAILS
 from waste_reminder.cli import main, send_gmail, target_date
-from waste_reminder.message import build_message
+from waste_reminder.message import ITEM_BADGES, build_message, build_no_collection_message
 
 
 class MessageTest(unittest.TestCase):
@@ -14,11 +17,91 @@ class MessageTest(unittest.TestCase):
         subject, text, html = build_message(
             date(2027, 1, 11), ("容器包装プラスチック",), "tomorrow"
         )
-        self.assertIn("明日1月11日（月）", subject)
+        self.assertEqual(
+            subject,
+            "容器包装プラスチック｜明日 1/11(月) 朝8時まで｜本町A2",
+        )
         self.assertIn("朝8時まで", text)
         self.assertIn("道路ぎわ", text)
         self.assertIn('name="viewport"', html)
         self.assertIn("朝8時までに", html)
+        self.assertIn('<html lang="ja">', html)
+        self.assertNotIn("<style", html)
+        self.assertNotIn("<img", html)
+        self.assertIn('aria-hidden="true"', html)
+        self.assertIn("図形マーカーは本通知独自の表示", html)
+        self.assertIn("CC BY 4.0", html)
+        self.assertNotIn("<svg", html)
+        self.assertNotIn("cid:", html)
+        self.assertNotIn("src=", html)
+        self.assertIn("min-width:58px", html)
+        self.assertIn("white-space:nowrap", html)
+        self.assertNotIn("すべての収集品目と出し方", html)
+
+    def test_every_item_has_an_independent_text_badge(self):
+        self.assertEqual(set(ITEM_BADGES), set(ITEM_DETAILS))
+        for item, (label, background, foreground) in ITEM_BADGES.items():
+            self.assertTrue(label)
+            self.assertTrue(background.startswith("#"))
+            self.assertTrue(foreground.startswith("#"))
+            _, _, html = build_message(date(2026, 4, 7), (item,), "today")
+            self.assertIn(f">{label}</td>", html)
+            self.assertIn(f">{item}</h1>", html)
+            self.assertIn('aria-hidden="true"', html)
+
+    def test_multiple_items_are_all_visible_with_primary_first(self):
+        items = (
+            "燃やすごみ",
+            "びん",
+            "スプレー缶・ライター",
+            "リチウムイオン電池",
+        )
+        subject, text, html = build_message(date(2026, 4, 7), items, "today")
+
+        self.assertTrue(subject.startswith("燃やすごみ｜今日 4/7(火) 朝8時まで｜＋びん／"))
+        for item in items:
+            self.assertIn(item, subject)
+            self.assertIn(item, text)
+            self.assertIn(item, html)
+        for badge in ("びん", "危険", "Li"):
+            self.assertIn(f">{badge}</div>", html)
+        self.assertTrue(subject.endswith("｜本町A2"))
+        self.assertLess(html.index("<h1"), html.index("あわせて収集"))
+        self.assertIn("全品目を朝8時までに", html)
+        self.assertIn("まず確認する出し方", html)
+        self.assertIn("すべての収集品目と出し方", html)
+
+    def test_no_collection_preview_is_unambiguous(self):
+        subject, text, html = build_no_collection_message(
+            date(2026, 12, 6), "today"
+        )
+        self.assertEqual(subject, "収集なし｜今日 12/6(日)｜本町A2")
+        self.assertIn("公式カレンダー上、この日の収集はありません", text)
+        self.assertIn(">収集なし</h1>", html)
+        self.assertIn("このpreviewからメールは送信されません", html)
+        self.assertIn("日程データ出典", html)
+        self.assertIn("は収集なしです", html)
+
+    def test_delayed_tomorrow_no_collection_uses_today_label(self):
+        with tempfile.TemporaryDirectory() as output, patch(
+            "waste_reminder.cli.datetime"
+        ) as mocked_datetime:
+            mocked_datetime.now.return_value = datetime(
+                2026, 12, 6, 23, 30, tzinfo=ZoneInfo("Asia/Tokyo")
+            )
+            result = main(
+                [
+                    "--notice",
+                    "tomorrow",
+                    "--service-date",
+                    "2026-12-06",
+                    "--output-dir",
+                    output,
+                ]
+            )
+            preview = Path(output, "message.txt").read_text(encoding="utf-8")
+        self.assertEqual(result, 0)
+        self.assertTrue(preview.startswith("件名: 収集なし｜今日 12/6(日)"))
 
     def test_oil_dropoff_does_not_say_curbside_by_eight(self):
         _, text, html = build_message(

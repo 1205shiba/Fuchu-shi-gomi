@@ -15,6 +15,8 @@
 - 「朝8時まで」、戸建て／集合住宅の排出場所、品目別の出し方
 - 公式A2カレンダーへのリンク
 
+品目カードの図形マーカーは、画像を読み込まなくても表示できる独自のHTML/CSS表現です。府中市の地域別カレンダーは[オープンデータ（CC BY 4.0）](https://www.city.fuchu.tokyo.jp/kurashi/gomirisaikuru/bunbetu_calendar/gomicalendar/gomicalender.html)ですが、PDFには広告等も含まれ、個々のイラストの権利範囲が明示されていません。[府中市サイトの著作権方針](https://www.city.fuchu.tokyo.jp/aboutweb/policy.html)も踏まえ、公式イラスト自体は転載せず、日程・品目データの出典とライセンスをメール内に表示します。
+
 ## 構成と安全対策
 
 追加サーバー不要の GitHub Actions と Gmail SMTP（`smtp.gmail.com:587`、STARTTLS）を使用します。Pythonは標準ライブラリのみで動作します。
