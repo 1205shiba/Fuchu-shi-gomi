@@ -13,6 +13,7 @@ from waste_reminder.cli import (
     make_delivery_key,
     parse_recipients,
     recipients_fingerprint,
+    schedule_notice,
     send_gmail,
     target_date,
 )
@@ -129,6 +130,29 @@ class MessageTest(unittest.TestCase):
         self.assertEqual(
             target_date("tomorrow", None, delayed, scheduled=True),
             date(2026, 4, 7),
+        )
+
+    def test_schedule_notice_uses_jst_catchup_windows(self):
+        self.assertEqual(
+            schedule_notice(datetime(2026, 12, 9, 7, 10, tzinfo=ZoneInfo("Asia/Tokyo"))),
+            "today",
+        )
+        self.assertEqual(
+            schedule_notice(datetime(2026, 12, 9, 15, 34, tzinfo=ZoneInfo("Asia/Tokyo"))),
+            "today",
+        )
+        self.assertEqual(
+            schedule_notice(datetime(2026, 12, 8, 20, 0, tzinfo=ZoneInfo("Asia/Tokyo"))),
+            "tomorrow",
+        )
+        self.assertEqual(
+            schedule_notice(datetime(2026, 12, 9, 0, 30, tzinfo=ZoneInfo("Asia/Tokyo"))),
+            "tomorrow",
+        )
+        # UTC 22:10 = JST 07:10 → morning window
+        self.assertEqual(
+            schedule_notice(datetime(2026, 12, 8, 22, 10, tzinfo=ZoneInfo("UTC"))),
+            "today",
         )
 
     def test_out_of_range_fails_closed(self):
