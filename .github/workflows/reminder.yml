@@ -2,9 +2,12 @@ name: ごみ収集メール通知
 
 on:
   schedule:
-    # GitHub Actions の cron は UTC。混雑遅延が大きいため毎時起動し、
-    # JST の朝枠(07–19) / 夜枠(20–06)で NOTICE を決めて catch-up する。
-    - cron: "10 * * * *"
+    # GitHub Actions の cron は UTC。意図時刻の枠 + 毎時 catch-up。
+    # NOTICE は cron ではなく JST の朝枠(07–19) / 夜枠(20–06)で決める。
+    # （schedule 式を変えると GitHub 側の再登録が必要なことがあり、未発火時は再 push で起こす）
+    - cron: "0 11 * * *"   # 優先: JST 20:00 前後
+    - cron: "0 22 * * *"   # 優先: JST 07:00 前後
+    - cron: "15 * * * *"   # catch-up: 毎時（遅延吸収。送信済み cache で多重送信防止）
   workflow_dispatch:
     inputs:
       mode:

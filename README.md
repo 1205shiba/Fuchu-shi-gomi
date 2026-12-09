@@ -21,7 +21,8 @@
 
 追加サーバー不要の GitHub Actions と Gmail SMTP（`smtp.gmail.com:587`、STARTTLS）を使用します。Pythonは標準ライブラリのみで動作します。
 
-- cronはUTCの毎時起動。JSTの朝枠（07–19）／夜枠（20–06）で NOTICE を決め、遅延時も catch-up
+- cronは JST 20:00／07:00 相当の優先枠に加え、UTC 毎時の catch-up も起動
+- NOTICE は cron 式ではなく JST の朝枠（07–19）／夜枠（20–06）で決定
 - 対象日は必ず `Asia/Tokyo` で計算（`--scheduled` で遅延時の日付も復元）
 - GitHub Actionsの`concurrency`とActions Cacheの送信済み記録で二重送信を防止
 - メールには対象日・通知種別ごとの決定的な`Message-ID`と配送キーを付与
@@ -29,7 +30,7 @@
 - 外部ActionはタグでなくコミットSHAに固定
 - 認証情報・宛先はリポジトリに置かずGitHub Secretsで管理
 
-> GitHub Actionsの`schedule`は混雑時に数時間遅れることがあります。毎時の catch-up と送信済み記録で、意図した当日／翌日通知をできるだけ早く1回だけ送ります。正確な07:00／20:00ちょうどは保証できません。
+> GitHub Actionsの`schedule`は混雑時に数時間遅れることがあります。毎時の catch-up と送信済み記録で、意図した当日／翌日通知をできるだけ早く1回だけ送ります。正確な07:00／20:00ちょうどは保証できません。cron 定義を変えた直後は再登録まで schedule が一時的に止まることがあるため、必要なら手動 `workflow_dispatch` で補います。
 
 ## 初期設定
 
