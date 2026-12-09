@@ -21,14 +21,15 @@
 
 追加サーバー不要の GitHub Actions と Gmail SMTP（`smtp.gmail.com:587`、STARTTLS）を使用します。Pythonは標準ライブラリのみで動作します。
 
-- cronはUTCで指定し、対象日は必ず `Asia/Tokyo` で計算
+- cronはUTCの毎時起動。JSTの朝枠（07–19）／夜枠（20–06）で NOTICE を決め、遅延時も catch-up
+- 対象日は必ず `Asia/Tokyo` で計算（`--scheduled` で遅延時の日付も復元）
 - GitHub Actionsの`concurrency`とActions Cacheの送信済み記録で二重送信を防止
 - メールには対象日・通知種別ごとの決定的な`Message-ID`と配送キーを付与
 - Actionsの権限は`contents: read`だけ
 - 外部ActionはタグでなくコミットSHAに固定
 - 認証情報・宛先はリポジトリに置かずGitHub Secretsで管理
 
-> GitHub Actionsのスケジュール実行は混雑時に遅れることがあります。対象日自体はJSTで決定されます。
+> GitHub Actionsの`schedule`は混雑時に数時間遅れることがあります。毎時の catch-up と送信済み記録で、意図した当日／翌日通知をできるだけ早く1回だけ送ります。正確な07:00／20:00ちょうどは保証できません。
 
 ## 初期設定
 
