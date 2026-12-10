@@ -32,6 +32,15 @@
 
 > GitHub Actionsの`schedule`は混雑時に数時間遅れることがあります。毎時の catch-up と送信済み記録で、意図した当日／翌日通知をできるだけ早く1回だけ送ります。正確な07:00／20:00ちょうどは保証できません。cron 定義を変えた直後は再登録まで schedule が一時的に止まることがあるため、必要なら手動 `workflow_dispatch` で補います。
 
+### メールが来なかったときの復旧
+
+1. **Actions → ごみ収集メール通知** が Enable か確認する。
+2. **Run workflow** で不足分を手動送信する（Secrets は既存のまま）。
+   - 今朝の当日分: `mode=send` / `notice=today` / `force_resend=true`
+   - 今夜の翌日分: `mode=send` / `notice=tomorrow` / `force_resend=true`
+3. 実行ログで「メール送信」が skipped ではなく成功していること、受信箱を確認する。
+4. 以降は Actions 履歴に `event: schedule` が定期的に出るか見る。出なければ workflow を一度 Disable→Enable し、必要ならこの workflow ファイルに小さな変更を push して schedule を再登録する。
+
 ## 初期設定
 
 ### 1. Googleアプリパスワードを準備
