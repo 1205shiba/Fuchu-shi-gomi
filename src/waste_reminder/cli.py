@@ -22,14 +22,22 @@ JST = ZoneInfo("Asia/Tokyo")
 DELIVERY_KEY_VERSION = "r8-v2"
 
 
-def schedule_notice(now: datetime | None = None) -> str:
-    """GitHub Actions の遅延を吸収する catch-up 窓から NOTICE を決める。
+def schedule_notice(now: datetime | None = None) -> str | None:
+    """定時に近い JST 窓だけ NOTICE を返す。窓外は None（送信しない）。
 
-    - 07:00–19:59 JST → 当日通知（朝枠）
-    - 20:00–06:59 JST → 翌日通知（夜枠。日付またぎ遅延も含む）
+    広い catch-up だと GitHub 遅延時に昼〜午後へ届き「時刻がおかしい」になるため、
+    意図時刻の直後数時間に限定する。
+
+    - 07:00–09:59 JST → 当日通知（朝）
+    - 20:00–22:59 JST → 翌日通知（夜）
     """
     local_now = (now or datetime.now(JST)).astimezone(JST)
-    return "today" if 7 <= local_now.hour <= 19 else "tomorrow"
+    hour = local_now.hour
+    if 7 <= hour <= 9:
+        return "today"
+    if 20 <= hour <= 22:
+        return "tomorrow"
+    return None
 
 
 def target_date(
