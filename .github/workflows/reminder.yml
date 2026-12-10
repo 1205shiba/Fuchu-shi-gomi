@@ -7,7 +7,8 @@ on:
     # （schedule 式を変えると GitHub 側の再登録が必要なことがあり、未発火時は再 push で起こす）
     - cron: "0 11 * * *"   # 優先: JST 20:00 前後
     - cron: "0 22 * * *"   # 優先: JST 07:00 前後
-    - cron: "15 * * * *"   # catch-up: 毎時（遅延吸収。送信済み cache で多重送信防止）
+    # catch-up 分をずらすと schedule 再登録が走りやすい（2026-12-10 再キック）
+    - cron: "20 * * * *"
   workflow_dispatch:
     inputs:
       mode:
