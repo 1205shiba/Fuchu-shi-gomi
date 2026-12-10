@@ -132,22 +132,29 @@ class MessageTest(unittest.TestCase):
             date(2026, 4, 7),
         )
 
-    def test_schedule_notice_uses_jst_catchup_windows(self):
+    def test_schedule_notice_uses_narrow_jst_windows(self):
         self.assertEqual(
             schedule_notice(datetime(2026, 12, 9, 7, 10, tzinfo=ZoneInfo("Asia/Tokyo"))),
             "today",
         )
         self.assertEqual(
-            schedule_notice(datetime(2026, 12, 9, 15, 34, tzinfo=ZoneInfo("Asia/Tokyo"))),
+            schedule_notice(datetime(2026, 12, 9, 9, 59, tzinfo=ZoneInfo("Asia/Tokyo"))),
             "today",
+        )
+        # 以前の広い catch-up だと 15:34 も today になっていたが、いまは窓外
+        self.assertIsNone(
+            schedule_notice(datetime(2026, 12, 9, 15, 34, tzinfo=ZoneInfo("Asia/Tokyo")))
         )
         self.assertEqual(
             schedule_notice(datetime(2026, 12, 8, 20, 0, tzinfo=ZoneInfo("Asia/Tokyo"))),
             "tomorrow",
         )
         self.assertEqual(
-            schedule_notice(datetime(2026, 12, 9, 0, 30, tzinfo=ZoneInfo("Asia/Tokyo"))),
+            schedule_notice(datetime(2026, 12, 8, 22, 30, tzinfo=ZoneInfo("Asia/Tokyo"))),
             "tomorrow",
+        )
+        self.assertIsNone(
+            schedule_notice(datetime(2026, 12, 9, 0, 30, tzinfo=ZoneInfo("Asia/Tokyo")))
         )
         # UTC 22:10 = JST 07:10 → morning window
         self.assertEqual(

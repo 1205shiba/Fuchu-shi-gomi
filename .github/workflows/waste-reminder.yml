@@ -2,13 +2,18 @@ name: ごみ収集メール通知
 
 on:
   schedule:
-    # GitHub Actions の cron は UTC。意図時刻の枠 + 毎時 catch-up。
-    # NOTICE は cron ではなく JST の朝枠(07–19) / 夜枠(20–06)で決める。
-    # （schedule 式を変えると GitHub 側の再登録が必要なことがあり、未発火時は再 push で起こす）
-    - cron: "0 11 * * *"   # 優先: JST 20:00 前後
-    - cron: "0 22 * * *"   # 優先: JST 07:00 前後
-    # catch-up 分をずらすと schedule 再登録が走りやすい（2026-12-10 再キック）
-    - cron: "20 * * * *"
+    # GitHub Actions cron は UTC。意図 JST + 直後の短い catch-up のみ。
+    # NOTICE は schedule_notice() の狭い JST 窓（朝07–09 / 夜20–22）で決める。
+    # 朝: 07:00 / 07:30 / 08:00 / 09:00 JST
+    - cron: "0 22 * * *"
+    - cron: "30 22 * * *"
+    - cron: "0 23 * * *"
+    - cron: "0 0 * * *"
+    # 夜: 20:00 / 20:30 / 21:00 / 22:00 JST
+    - cron: "0 11 * * *"
+    - cron: "30 11 * * *"
+    - cron: "0 12 * * *"
+    - cron: "0 13 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -58,11 +63,18 @@ jobs:
           GMAIL_TO: ${{ secrets.GMAIL_TO }}
         shell: bash
         run: |
+          HOUR_JST="$(python3 -c 'from datetime import datetime; from zoneinfo import ZoneInfo; print(datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y-%m-%d %H:%M %Z"))')"
           if [[ "$IS_SCHEDULED" == "true" ]]; then
-            NOTICE="$(python3 -c 'from waste_reminder.cli import schedule_notice; print(schedule_notice())')"
+            NOTICE="$(python3 -c 'from waste_reminder.cli import schedule_notice; print(schedule_notice() or "")')"
+            if [[ -z "$NOTICE" ]]; then
+              echo "outside_window=true" >> "$GITHUB_OUTPUT"
+              echo "JST now: $HOUR_JST / outside morning(07-09) and evening(20-22) windows — skip send"
+              exit 0
+            fi
           else
             NOTICE="$DISPATCH_NOTICE"
           fi
+          echo "outside_window=false" >> "$GITHUB_OUTPUT"
           echo "NOTICE=$NOTICE" >> "$GITHUB_ENV"
           SERVICE_DATE="$(
             NOTICE="$NOTICE" python3 -c \
@@ -72,14 +84,13 @@ jobs:
             SERVICE_DATE="$SERVICE_DATE" NOTICE="$NOTICE" GMAIL_TO="${GMAIL_TO:-}" python3 -c \
               'import os; from datetime import date; from waste_reminder.cli import make_delivery_key, parse_recipients; print(make_delivery_key(date.fromisoformat(os.environ["SERVICE_DATE"]), os.environ["NOTICE"], parse_recipients(os.environ.get("GMAIL_TO"))))'
           )"
-          HOUR_JST="$(python3 -c 'from datetime import datetime; from zoneinfo import ZoneInfo; print(datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y-%m-%d %H:%M %Z"))')"
           echo "service_date=$SERVICE_DATE" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
           echo "notice=$NOTICE" >> "$GITHUB_OUTPUT"
           echo "JST now: $HOUR_JST / NOTICE=$NOTICE / service_date=$SERVICE_DATE"
 
       - name: 送信済み記録を確認
-        if: env.MODE == 'send' && env.FORCE_RESEND != 'true'
+        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.target.outputs.outside_window != 'true'
         id: delivery
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -87,14 +98,14 @@ jobs:
           key: delivery-${{ steps.target.outputs.key }}
 
       - name: 送信済みのためスキップ
-        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.delivery.outputs.cache-hit == 'true'
+        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.target.outputs.outside_window != 'true' && steps.delivery.outputs.cache-hit == 'true'
         shell: bash
         run: |
           echo "同じ対象日・通知種別・宛先集合は既に送信済みのためスキップしました。"
           echo "宛先変更後の再テストは force_resend=true で Run workflow してください。"
 
       - name: プレビュー生成
-        if: env.MODE != 'send'
+        if: env.MODE != 'send' && steps.target.outputs.outside_window != 'true'
         shell: bash
         run: |
           ARGS=(--notice "$NOTICE" --output-dir preview)
@@ -104,7 +115,7 @@ jobs:
           python3 -m waste_reminder.cli "${ARGS[@]}"
 
       - name: メール送信
-        if: env.MODE == 'send' && (env.FORCE_RESEND == 'true' || steps.delivery.outputs.cache-hit != 'true')
+        if: env.MODE == 'send' && steps.target.outputs.outside_window != 'true' && (env.FORCE_RESEND == 'true' || steps.delivery.outputs.cache-hit != 'true')
         id: send
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
@@ -124,14 +135,14 @@ jobs:
           fi
 
       - name: 送信済み記録を保存
-        if: env.MODE == 'send' && steps.send.outputs.sent == 'true'
+        if: env.MODE == 'send' && steps.target.outputs.outside_window != 'true' && steps.send.outputs.sent == 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: .delivery-state/${{ steps.target.outputs.key }}
           key: delivery-${{ steps.target.outputs.key }}
 
       - name: 手動プレビューを保存
-        if: github.event_name == 'workflow_dispatch' && env.MODE == 'preview'
+        if: github.event_name == 'workflow_dispatch' && env.MODE == 'preview' && steps.target.outputs.outside_window != 'true'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: mail-preview-${{ steps.target.outputs.service_date }}
