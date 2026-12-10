@@ -104,7 +104,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 ## 主なファイル
 
-- `.github/workflows/reminder.yml`：定時・手動実行、二重送信防止
+- `.github/workflows/waste-reminder.yml`：定時・手動実行、二重送信防止
 - `src/waste_reminder/calendar.py`：検証済み公式日付データ
 - `src/waste_reminder/message.py`：HTML／テキストメール
 - `src/waste_reminder/cli.py`：dry-run、プレビュー、Gmail SMTP送信
