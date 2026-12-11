@@ -38,7 +38,11 @@
 2. **Run workflow** で不足分を手動送信する（Secrets は既存のまま）。
    - 今朝の当日分: `mode=send` / `notice=today` / `force_resend=true`
    - 今夜の翌日分: `mode=send` / `notice=tomorrow` / `force_resend=true`
-3. 実行ログで「メール送信」が skipped ではなく成功していること、受信箱を確認する。
+3. 実行ログ／Summary を確認する。
+   - **送信完了** → 受信箱を確認
+   - **収集なし（メール未送信）** → その日は仕様どおり送らない（土日など）。障害ではない
+   - **送信済みキャッシュでスキップ** → 既送。再送するなら `force_resend=true`
+   - **送信窓外スキップ** → 遅延で朝07–09／夜20–22の外。手動 `send` で補完
 4. 以降は Actions 履歴に `event: schedule` が定期的に出るか見る。出なければ workflow を一度 Disable→Enable し、必要ならこの workflow ファイルに小さな変更を push して schedule を再登録する。
 
 ## 初期設定

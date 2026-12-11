@@ -68,7 +68,15 @@ jobs:
             NOTICE="$(python3 -c 'from waste_reminder.cli import schedule_notice; print(schedule_notice() or "")')"
             if [[ -z "$NOTICE" ]]; then
               echo "outside_window=true" >> "$GITHUB_OUTPUT"
+              echo "has_items=false" >> "$GITHUB_OUTPUT"
               echo "JST now: $HOUR_JST / outside morning(07-09) and evening(20-22) windows — skip send"
+              echo "::notice::JST $HOUR_JST は送信窓外のためスキップ（朝07–09 / 夜20–22 のみ）"
+              {
+                echo "## 結果: 送信窓外スキップ"
+                echo ""
+                echo "- JST now: \`$HOUR_JST\`"
+                echo "- 朝 07–09 / 夜 20–22 以外の schedule は送りません"
+              } >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           else
@@ -84,13 +92,31 @@ jobs:
             SERVICE_DATE="$SERVICE_DATE" NOTICE="$NOTICE" GMAIL_TO="${GMAIL_TO:-}" python3 -c \
               'import os; from datetime import date; from waste_reminder.cli import make_delivery_key, parse_recipients; print(make_delivery_key(date.fromisoformat(os.environ["SERVICE_DATE"]), os.environ["NOTICE"], parse_recipients(os.environ.get("GMAIL_TO"))))'
           )"
+          HAS_ITEMS="$(
+            SERVICE_DATE="$SERVICE_DATE" python3 -c \
+              'import os; from datetime import date; from waste_reminder.calendar import items_for; items = items_for(date.fromisoformat(os.environ["SERVICE_DATE"])); print("true" if items else "false")'
+          )"
           echo "service_date=$SERVICE_DATE" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
           echo "notice=$NOTICE" >> "$GITHUB_OUTPUT"
-          echo "JST now: $HOUR_JST / NOTICE=$NOTICE / service_date=$SERVICE_DATE"
+          echo "has_items=$HAS_ITEMS" >> "$GITHUB_OUTPUT"
+          echo "JST now: $HOUR_JST / NOTICE=$NOTICE / service_date=$SERVICE_DATE / has_items=$HAS_ITEMS"
+
+      - name: 収集なしのためスキップ
+        if: steps.target.outputs.outside_window != 'true' && steps.target.outputs.has_items == 'false'
+        shell: bash
+        run: |
+          echo "::notice::service_date=${{ steps.target.outputs.service_date }} (NOTICE=${{ steps.target.outputs.notice }}) は公式カレンダー上の収集なし。仕様によりメールは送りません。"
+          {
+            echo "## 結果: 収集なし（メール未送信）"
+            echo ""
+            echo "- NOTICE: \`${{ steps.target.outputs.notice }}\`"
+            echo "- service_date: \`${{ steps.target.outputs.service_date }}\`"
+            echo "- 収集がある日だけ送信します（土日など収集なしは success でもメールなし）"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 送信済み記録を確認
-        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.target.outputs.outside_window != 'true'
+        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.target.outputs.outside_window != 'true' && steps.target.outputs.has_items == 'true'
         id: delivery
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -98,11 +124,18 @@ jobs:
           key: delivery-${{ steps.target.outputs.key }}
 
       - name: 送信済みのためスキップ
-        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.target.outputs.outside_window != 'true' && steps.delivery.outputs.cache-hit == 'true'
+        if: env.MODE == 'send' && env.FORCE_RESEND != 'true' && steps.target.outputs.outside_window != 'true' && steps.target.outputs.has_items == 'true' && steps.delivery.outputs.cache-hit == 'true'
         shell: bash
         run: |
-          echo "同じ対象日・通知種別・宛先集合は既に送信済みのためスキップしました。"
+          echo "::notice::同じ対象日・通知種別・宛先集合は既に送信済みのためスキップしました。"
           echo "宛先変更後の再テストは force_resend=true で Run workflow してください。"
+          {
+            echo "## 結果: 送信済みキャッシュでスキップ"
+            echo ""
+            echo "- NOTICE: \`${{ steps.target.outputs.notice }}\`"
+            echo "- service_date: \`${{ steps.target.outputs.service_date }}\`"
+            echo "- force_resend=true で再送できます"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: プレビュー生成
         if: env.MODE != 'send' && steps.target.outputs.outside_window != 'true'
@@ -115,7 +148,7 @@ jobs:
           python3 -m waste_reminder.cli "${ARGS[@]}"
 
       - name: メール送信
-        if: env.MODE == 'send' && steps.target.outputs.outside_window != 'true' && (env.FORCE_RESEND == 'true' || steps.delivery.outputs.cache-hit != 'true')
+        if: env.MODE == 'send' && steps.target.outputs.outside_window != 'true' && steps.target.outputs.has_items == 'true' && (env.FORCE_RESEND == 'true' || steps.delivery.outputs.cache-hit != 'true')
         id: send
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
@@ -128,10 +161,22 @@ jobs:
             ARGS+=(--scheduled)
           fi
           python3 -m waste_reminder.cli "${ARGS[@]}"
-          if [[ "$(python3 -c 'import json; print(json.load(open("preview/delivery.json"))["status"])')" == "sent" ]]; then
+          STATUS="$(python3 -c 'import json; print(json.load(open("preview/delivery.json"))["status"])')"
+          echo "delivery_status=$STATUS" >> "$GITHUB_OUTPUT"
+          if [[ "$STATUS" == "sent" ]]; then
             mkdir -p ".delivery-state/${{ steps.target.outputs.key }}"
             date -u > ".delivery-state/${{ steps.target.outputs.key }}/sent-at-utc.txt"
             echo "sent=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::送信完了 service_date=${{ steps.target.outputs.service_date }} NOTICE=$NOTICE"
+            {
+              echo "## 結果: 送信完了"
+              echo ""
+              echo "- NOTICE: \`$NOTICE\`"
+              echo "- service_date: \`${{ steps.target.outputs.service_date }}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::想定外の delivery status: $STATUS"
+            exit 1
           fi
 
       - name: 送信済み記録を保存
